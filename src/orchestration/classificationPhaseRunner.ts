@@ -44,11 +44,13 @@ export interface ClassificationPhaseDeps {
    */
   askOperator?: (tender: TenderRow, detail: TenderDetailSnapshot, reason: string) => Promise<RunQuestionAnswer | null>;
   /**
-   * Tenders the operator favourited on the website by hand are read too,
-   * when given: `isKnown` tells TenderAssist's own favourites apart, and
-   * `added` records the operator's choice on the new tender.
+   * Tenders in My Tenders that this PC did not put there are read too, when
+   * given: `isKnown` tells TenderAssist's own favourites apart, and `found`
+   * notes where the new tender came from. They are judged by the run's rules
+   * like any searched tender (owner, 13 Nov 2026: favourites from another PC
+   * or a look on the website were all kept, downloaded and sent to Drive).
    */
-  ownFavourites?: { isKnown: (tenderPortalId: string) => boolean; added: (tender: TenderRow) => void };
+  ownFavourites?: { isKnown: (tenderPortalId: string) => boolean; found?: (tender: TenderRow) => void };
 }
 
 /** A tender's title from its details page: the portal's Title, else its Work Description. */
@@ -138,7 +140,7 @@ export async function runClassificationPhase(
   const titleIntents = new Map<string, TextGateResult>();
   // Each tender is decided from its full details page, and a kept tender's
   // documents are downloaded before that page closes.
-  const recordDecision = (tender: TenderRow, detail: TenderDetailSnapshot) => {
+  const recordDecision = (tender: TenderRow, detail: TenderDetailSnapshot, options: { ignoreFromTime?: boolean } = {}) => {
     const publishedDate = detail.publishedDateRaw ? parseTenderPortalDate(detail.publishedDateRaw) : null;
     const actualCategories = detail.productCategories.length > 0
       ? detail.productCategories
@@ -157,7 +159,7 @@ export async function runClassificationPhase(
       closingDate: tenderPageFacts(detailTextFor(detail)).closingDateRaw,
     });
 
-    const g1 = publishedBeforeFromTime(publishedDate, config.fromTime)
+    const g1 = !options.ignoreFromTime && publishedBeforeFromTime(publishedDate, config.fromTime)
       // Searched from a time of day: one published before it is not this search's.
       ? { result: 'REJECT' as const, reason_code: 'PUBLISHED_BEFORE_FROM_TIME', published_date: publishedDate, from_time: config.fromTime }
       : publishedDate
@@ -222,21 +224,19 @@ export async function runClassificationPhase(
     });
   };
 
-  const decided = new Set<string>();
-  const reviewBatch = await reviewTendersFromMyTenders(page, currentJobTenders, 100, deps.paceAction, async (tender, detail, detailPage) => {
-    if (isCancellationRequested(deps.signal)) return;
-    recordDecision(tender, detail);
-    decided.add(tender.id);
+  /**
+   * After a tender is decided from its open details page: ask about an
+   * unsure one, and save the documents of one the rules (or the operator)
+   * keep. Returns whether its documents were wanted.
+   */
+  const afterDecision = async (tender: TenderRow, detail: TenderDetailSnapshot, detailPage: Page): Promise<boolean> => {
     const final = classifications.getFinalForTender(tender.id);
-    // One line per tender read, so the run panel always shows movement.
-    const verdict = final === 'KEEP' ? 'Kept' : final === 'REJECT' ? 'Rejected' : 'Unsure';
-    onUpdate({ ...snapshot(), statusMessage: `Read ${decided.size} of ${currentJobTenders.length}: ${tender.title}. ${verdict}.` });
     let answer: RunQuestionAnswer | null = null;
     const matched = matchedIntent.get(tender.id) ?? [];
     const reason = deps.askOperator ? unsureReason(final, titleIntents.get(tender.id) ?? evaluateIntentKeywords(tender.title, config.keywords, { wholePhrase: true }), matched) : null;
     if (deps.askOperator && reason) {
       answer = await deps.askOperator(tender, detail, reason);
-      if (isCancellationRequested(deps.signal)) return;
+      if (isCancellationRequested(deps.signal)) return false;
       if (answer === null && final === 'KEEP') {
         // Nobody answered: a keep resting only on its details is left for the operator.
         classifications.saveGate({
@@ -256,17 +256,31 @@ export async function runClassificationPhase(
       // A failed file is recorded by saveDocuments; the decision stands.
       await deps.saveDocuments(tender, detailPage).catch(() => {});
     }
+    return wanted;
+  };
+
+  const decided = new Set<string>();
+  const reviewBatch = await reviewTendersFromMyTenders(page, currentJobTenders, 100, deps.paceAction, async (tender, detail, detailPage) => {
+    if (isCancellationRequested(deps.signal)) return;
+    recordDecision(tender, detail);
+    decided.add(tender.id);
+    const final = classifications.getFinalForTender(tender.id);
+    // One line per tender read, so the run panel always shows movement.
+    const verdict = final === 'KEEP' ? 'Kept' : final === 'REJECT' ? 'Rejected' : 'Unsure';
+    onUpdate({ ...snapshot(), statusMessage: `Read ${decided.size} of ${currentJobTenders.length}: ${tender.title}. ${verdict}.` });
+    await afterDecision(tender, detail, detailPage);
   }, deps.portalHomeUrl);
   if (isCancellationRequested(deps.signal)) return cancelled();
 
-  // The operator's own favourites: read and kept as their choice, with documents.
+  // Favourites this PC did not add: read and judged by the same rules; only kept ones get documents.
   if (deps.ownFavourites) {
     const own = deps.ownFavourites;
     const sessionUsable = () => {
       const state = sessions.getById(authSessionId)?.state;
       return state !== 'TAB_LOST' && state !== 'SESSION_EXPIRED';
     };
-    let added = 0;
+    let kept = 0;
+    let notKept = 0;
     let otherDay = 0;
     const reopened = sessionUsable() && await navigateToMyTenders(page, deps.paceAction, deps.portalHomeUrl).then(() => true, () => false);
     if (reopened && !isCancellationRequested(deps.signal)) {
@@ -293,11 +307,14 @@ export async function runClassificationPhase(
         });
         tenders.markFavorited(saved.id, new Date().toISOString());
         const tender = tenders.getById(saved.id) ?? saved;
-        recordDecision(tender, detail);
-        own.added(tender);
-        added += 1;
-        onUpdate({ ...snapshot(), statusMessage: `Read ${tender.title}, which you added to My Tenders yourself. Kept, saving its documents.` });
-        if (deps.saveDocuments) await deps.saveDocuments(tender, detailPage).catch(() => {});
+        // Not found by this PC's search, so no earlier search of the day saw it: the "from" time does not apply.
+        recordDecision(tender, detail, { ignoreFromTime: true });
+        own.found?.(tender);
+        const final = classifications.getFinalForTender(tender.id);
+        const verdict = final === 'KEEP' ? 'Kept' : final === 'REJECT' ? 'Not kept by your rules, nothing downloaded' : 'Unsure, left for you';
+        onUpdate({ ...snapshot(), statusMessage: `Read ${tender.title}, found in My Tenders on the website. ${verdict}.` });
+        if (await afterDecision(tender, detail, detailPage)) kept += 1;
+        else notKept += 1;
       }, { paceAction: deps.paceAction, portalHomeUrl: deps.portalHomeUrl, publishedOn: config.searchDate });
       otherDay += result.otherDays.length;
       if (result.failed.size > 0) {
@@ -305,10 +322,11 @@ export async function runClassificationPhase(
       }
     }
     if (isCancellationRequested(deps.signal)) return cancelled();
-    if (added > 0 || otherDay > 0) {
+    const read = kept + notKept;
+    if (read > 0 || otherDay > 0) {
       const parts = [
-        added > 0 && `${added} tender${added === 1 ? '' : 's'} you added to My Tenders yourself ${added === 1 ? 'was' : 'were'} read and kept`,
-        otherDay > 0 && `${otherDay} more you added ${otherDay === 1 ? 'was' : 'were'} published on another day and ${otherDay === 1 ? 'is' : 'are'} read when that day is searched`,
+        read > 0 && `${read} tender${read === 1 ? '' : 's'} found in My Tenders on the website ${read === 1 ? 'was' : 'were'} read: ${kept} kept, ${notKept} not kept (no documents downloaded for those)`,
+        otherDay > 0 && `${otherDay} more ${otherDay === 1 ? 'was' : 'were'} published on another day and ${otherDay === 1 ? 'is' : 'are'} read when that day is searched`,
       ].filter(Boolean);
       onUpdate({ ...snapshot(), statusMessage: `${parts.join('; ')}.` });
     }

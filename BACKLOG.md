@@ -1,6 +1,12 @@
 # TenderAssist backlog
 
-Last updated: 27 Oct 2026. Pick up from **Next up**.
+Last updated: 13 Nov 2026. Pick up from **Next up**.
+
+## On dev, 13 Nov 2026: unwanted downloads from My Tenders, and stopped runs without a sheet (unit-tested, not seen running; not released)
+
+- **Tenders found in My Tenders are judged by the rules** (client, 13 Nov: after a day of using the website, the next run downloaded many unwanted tenders and sent them to Drive). Since 0.7.8 every tender in My Tenders that *this PC* had not favourited was taken as "added by hand": kept, documents downloaded, approved, sent to Drive, with no category or word check. That also catches favourites made by TenderAssist on another PC with the same website login, and tenders favourited on the website just to look at. Owner's choice (13 Nov): the same rules as a searched tender. Kept → documents and Drive; unsure → asked during the run, or left on Today without files; rejected → nothing downloaded. Each one is read once (the next run knows it) and noted "Found in My Tenders on the website". The "from" time does not apply to them, since this PC's earlier search never saw them. (`ownFavourites.found` in `classificationPhaseRunner.ts`, tested both ways.) Approvals made by 0.7.8 with "You added it to My Tenders on the website." are left as they are; Settings' missed tenders still reads them.
+- **A run that stops part-way still writes its day sheet** (client, 13 Nov: "the tender sheet is empty but many documents are downloaded"). Documents are saved while each tender is read, but the sheet was written only when the whole run finished, so a run that was stopped, signed out or crashed (likely after a long read of many My Tenders favourites) left files with no sheet. Now that date's sheet is written, and its kept tenders go to Drive, when it stops (`publishStoppedRun` in `main.ts`; not unit-tested, it is inside `main.ts`).
+- **To check on the real website:** favourite 3–4 unrelated tenders on Tamil Nadu by hand, then run their date: they should show "not kept, no documents downloaded" in the run panel, with nothing in the day folder or on Drive. Then stop a run during downloads: the day sheet should list what was saved.
 
 ## 0.7.8, 27 Oct 2026: search from where a day stopped, organisations, fit, missed tenders, word families (unit-tested, not seen running; released without a dev-build check, owner's call)
 

@@ -2933,7 +2933,9 @@ async function askOperatorDuringRun(ctx: RunContext, jobId: string, tender: Tend
   return answer;
 }
 
+// 0.7.8 approved such tenders with this note; Settings' "missed tenders" still reads it on those approvals.
 const OWN_FAVOURITE_NOTE = 'You added it to My Tenders on the website.';
+const FOUND_IN_MY_TENDERS_NOTE = 'Found in My Tenders on the website (not added by this PC); checked against your rules like a searched tender.';
 
 /**
  * Whether a tender in My Tenders is one TenderAssist knows already: it put
@@ -3007,11 +3009,10 @@ async function runDate(ctx: RunContext, jobId: string, authSessionId: string): P
       wantsDocuments: (tenderId) => selectionFor(jobId).includes(tenderId),
       ownFavourites: {
         isKnown: (tenderPortalId) => isTenderAssistFavourite(portal.id, tenderPortalId),
-        added: (tender) => {
-          const note = OWN_FAVOURITE_NOTE;
-          workflow.saveReview(tender.id, 'KEEP', note);
+        // Only noted: the rules decide it like a searched tender (owner, 13 Nov 2026).
+        found: (tender) => {
           const opportunityId = syncedOpportunityId(tender, ctx, jobId);
-          syncOpportunities('question', () => applyTenderDecision(opportunitySync, opportunityId, 'APPROVE', { jobId, note }));
+          if (opportunityId) syncOpportunities('question', () => opportunities.addNote(opportunityId, FOUND_IN_MY_TENDERS_NOTE, 'automation', { jobId }));
         },
       },
     },
@@ -3025,6 +3026,23 @@ async function runDate(ctx: RunContext, jobId: string, authSessionId: string): P
   const selected = selectAutomatically(jobId);
   const result = await collectDocuments(ctx, jobId, authSessionId, selected);
   return { result, selected: countFound(jobId) };
+}
+
+/**
+ * A date that stopped part-way (stopped, signed out, crashed) after saving
+ * documents still writes its day sheet and sends its kept tenders to Drive:
+ * documents are saved while each tender is read, but the sheet was written
+ * only at the end, so a stopped run left files with no sheet (client, 13 Nov
+ * 2026: "the tender sheet is empty but many documents are downloaded").
+ */
+async function publishStoppedRun(jobId: string): Promise<void> {
+  if (!jobOutputs.getPlan(jobId) || !tenders.listForJob(jobId).some(hasSavedDocuments)) return;
+  try {
+    await publishStoredJob(jobId);
+    uploadRunToGoogleDrive(jobId);
+  } catch (error) {
+    console.error(`[TenderAssist] Could not write the sheet of the stopped run ${jobId}:`, error);
+  }
 }
 
 // Times one date may sign in again after the portal crashes or signs out.
@@ -3173,6 +3191,7 @@ async function runDateBatch(ctx: RunContext, firstJobId: string, authSessionId: 
     // A crashed or signed-out portal restarts this date after signing in again.
     for (let recovery = 1; result.outcome !== 'SUCCESS' && recovery <= MAX_DATE_RECOVERIES && sessionWasLost(result.authSessionId || authSessionId); recovery += 1) {
       if (ctx.abortController.signal.aborted) break;
+      await publishStoppedRun(jobId);
       endJob(jobId, 'portal page crashed or signed out; the date is restarted after signing in again');
       const signedIn = await signInAgainForDate(ctx, date);
       if (!signedIn) return;
@@ -3185,6 +3204,7 @@ async function runDateBatch(ctx: RunContext, firstJobId: string, authSessionId: 
     // A sign-in again during downloads gives the session a new id.
     authSessionId = result.authSessionId || authSessionId;
     if (result.outcome !== 'SUCCESS') {
+      await publishStoppedRun(jobId);
       const remaining = dates.slice(index + 1);
       if (remaining.length > 0 && !ctx.abortController.signal.aborted) {
         emitJobUpdate({

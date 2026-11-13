@@ -335,19 +335,20 @@ describe.skipIf(!CHROME_PATH)('runClassificationPhase', { timeout: 30_000 }, () 
     expect(g1?.reason_code).toBe('PUBLISHED_BEFORE_FROM_TIME');
   });
 
-  it('reads a tender the operator added to My Tenders by hand, keeps it as theirs and saves its documents', async () => {
+  it('judges a tender found in My Tenders by the run\'s rules: one that fails them gets no documents', async () => {
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
     const page = browser.contexts()[0].pages()[0];
     await page.goto(`http://127.0.0.1:${serverPort}/`);
 
-    const added: string[] = [];
+    // Favourited on the website by another PC or by hand: not this office's work (client, 13 Nov 2026).
+    const found: string[] = [];
     const saved: string[] = [];
     const messages: string[] = [];
     const result = await runClassificationPhase(
       {
         jobs, sessions, jobMachine, tenders, classifications,
         saveDocuments: async (tender) => { saved.push(tender.tender_ref); },
-        ownFavourites: { isKnown: () => false, added: (tender) => added.push(tender.tender_ref) },
+        ownFavourites: { isKnown: () => false, found: (tender) => found.push(tender.tender_ref) },
       },
       page, jobId, authSessionId,
       { searchDate: '2026-09-21', productCategories: ['Information Technology'], keywords: ['software development'], excludedKeywords: [] },
@@ -359,10 +360,37 @@ describe.skipIf(!CHROME_PATH)('runClassificationPhase', { timeout: 30_000 }, () 
     expect(own.tender_portal_id).toBe('2026_OWN_42_1');
     expect(own.title).toBe('Survey of village tanks');
     expect(own.favorited).toBe(1);
+    // Read, so the next run knows it and does not open it again.
     expect(own.detail_reviewed_at).not.toBeNull();
-    expect(added).toEqual(['REF/OWN/42']);
+    expect(found).toEqual(['REF/OWN/42']);
+    expect(classifications.getFinalForTender(own.id)).toBe('REJECT');
+    expect(saved).not.toContain('REF/OWN/42');
+    // The run's own kept tender still gets its documents.
+    expect(saved).toContain('REF/IT/1');
+    expect(messages.some((message) => /1 tender found in My Tenders on the website was read: 0 kept, 1 not kept/.test(message))).toBe(true);
+  });
+
+  it('keeps a tender found in My Tenders that matches the rules, even published before the "from" time', async () => {
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+    const page = browser.contexts()[0].pages()[0];
+    await page.goto(`http://127.0.0.1:${serverPort}/`);
+
+    const saved: string[] = [];
+    await runClassificationPhase(
+      {
+        jobs, sessions, jobMachine, tenders, classifications,
+        saveDocuments: async (tender) => { saved.push(tender.tender_ref); },
+        ownFavourites: { isKnown: () => false },
+      },
+      page, jobId, authSessionId,
+      // Published 09:00; this PC's earlier search of the day never saw it, so the 10:30 start does not apply.
+      { searchDate: '2026-09-21', fromTime: '10:30', productCategories: ['Civil Works'], keywords: ['village tanks'], excludedKeywords: [] },
+      () => {}
+    );
+
+    const own = tenders.findByJobAndRef(jobId, 'REF/OWN/42')!;
+    expect(classifications.getFinalForTender(own.id)).toBe('KEEP');
     expect(saved).toContain('REF/OWN/42');
-    expect(messages.some((message) => /1 tender you added to My Tenders yourself was read and kept/.test(message))).toBe(true);
   });
 
   it('leaves alone a tender in My Tenders that TenderAssist already knows', async () => {
@@ -372,7 +400,7 @@ describe.skipIf(!CHROME_PATH)('runClassificationPhase', { timeout: 30_000 }, () 
 
     const added: string[] = [];
     await runClassificationPhase(
-      { jobs, sessions, jobMachine, tenders, classifications, ownFavourites: { isKnown: (id) => id === '2026_OWN_42_1', added: (tender) => added.push(tender.tender_ref) } },
+      { jobs, sessions, jobMachine, tenders, classifications, ownFavourites: { isKnown: (id) => id === '2026_OWN_42_1', found: (tender) => added.push(tender.tender_ref) } },
       page, jobId, authSessionId,
       { searchDate: '2026-09-21', productCategories: ['Information Technology'], keywords: ['software development'], excludedKeywords: [] },
       () => {}
