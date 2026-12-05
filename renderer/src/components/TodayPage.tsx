@@ -437,6 +437,19 @@ export function TodayPage({
       setStarting(false);
     }
   };
+  const addGemPdfs = async () => {
+    setStarting(true);
+    setStartError(null);
+    onDismissFinished();
+    try {
+      const started = await window.tenderAssist.addGemBidPdfs(selectedPortalId);
+      if (started) onRunStarted(started.jobId);
+    } catch (err) {
+      setStartError(plainError(err));
+    } finally {
+      setStarting(false);
+    }
+  };
   const checkForChanges = async () => {
     setStarting(true);
     setStartError(null);
@@ -615,6 +628,21 @@ export function TodayPage({
               <div className="alert alert--look">
                 <AlertIcon /><p><strong>Choose the Google Drive folder for {portal.name} tenders.</strong> Each website’s tenders go to their own Drive folder; searches start once this one is set.</p>
                 <button type="button" className="btn btn--line btn--sm" onClick={() => onOpenSettings('folders')}>Choose the folder</button>
+              </div>
+            )}
+            {gem && (
+              <div className="alert alert--look">
+                <AlertIcon />
+                <p>
+                  <strong>GeM’s website is refusing TenderAssist’s own searches just now</strong>, so a GeM search may find nothing.
+                  Instead, open the bids on bidplus.gem.gov.in in your own browser, download each bid document (the PDF), and add the PDFs here.
+                  TenderAssist checks them with your usual rules and saves the kept ones to the day folder and Drive.
+                </p>
+                <div className="alert__actions">
+                  <button type="button" className="btn btn--line btn--sm" disabled={starting || !settings || Boolean(blocker)} onClick={() => void addGemPdfs()}>
+                    Add GeM bid PDFs
+                  </button>
+                </div>
               </div>
             )}
             {startError && <div className="alert alert--stop" role="alert"><AlertIcon /><p>{startError}</p></div>}

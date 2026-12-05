@@ -62,6 +62,7 @@ const api: TenderAssistApi = {
   runMoreDates: (from, to, options) => ipcRenderer.invoke('run-more-dates', from, to, options),
   getDocumentsWaiting: (portalId) => ipcRenderer.invoke('get-documents-waiting', portalId),
   startDocumentRun: (portalId) => ipcRenderer.invoke('start-document-run', portalId),
+  addGemBidPdfs: (portalId) => ipcRenderer.invoke('add-gem-bid-pdfs', portalId),
   getFollowedTenders: (portalId) => ipcRenderer.invoke('get-followed-tenders', portalId),
   startChangeCheck: (portalId) => ipcRenderer.invoke('start-change-check', portalId),
   checkChangesInRun: () => ipcRenderer.invoke('check-changes-in-run'),

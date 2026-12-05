@@ -149,6 +149,8 @@ export class RunConfigurationRepository {
        FROM job_run_configs config
        JOIN jobs ON jobs.id = config.job_id
        WHERE config.portal_id = ? AND config.date_meaning = ? AND jobs.state = 'COMPLETE'
+         -- Bids added from PDFs are not a search of their day.
+         AND COALESCE(jobs.purpose, 'SEARCH') <> 'IMPORT'
          -- A published day searched during the day itself is searched only
          -- up to then (searchedUntil): the next search goes on from there.
          AND (config.date_meaning <> 'PUBLISHED' OR date(jobs.created_at, '+330 minutes') > config.search_date)`

@@ -216,6 +216,8 @@ type BidReadDeps = {
   tenders: TenderRepository;
   readPdf?: (data: Uint8Array) => Promise<PdfContent>;
   retry?: <T>(task: () => Promise<T>) => Promise<T>;
+  /** Which files to list for saving; the rest are named in the tender's text instead. Default: all. */
+  keepLink?: (link: { url: string; fileName: string }) => boolean;
 };
 
 async function readBidPdf(deps: BidReadDeps, url: string): Promise<{ content: PdfContent | null; readError: string | null }> {
@@ -263,14 +265,20 @@ export async function readGemBidDetails(deps: BidReadDeps, tenderId: string, bid
     // Prefixed, so a name both PDFs use ("Service level agreement.pdf") is not saved over.
     ...(parent?.content ? attachmentsFromBid(parent.content).map((file) => ({ ...file, fileName: `Original bid - ${file.fileName}` })) : []),
   ];
+  const unique = [...new Map(links.map((link) => [link.url, link])).values()];
+  const kept = deps.keepLink ? unique.filter((link) => deps.keepLink!(link)) : unique;
+  const leftOut = unique.filter((link) => !kept.includes(link));
+  const body = content ? readableBidText(content.text) : `The bid PDF could not be read: ${readError}`;
   deps.tenders.updateDetail(tenderId, {
     organisationChain: [facts?.ministry ?? bid.ministry, facts?.department ?? bid.department, facts?.organisation, facts?.office].filter(Boolean).join('||') || null,
     department: facts?.department ?? bid.department,
     publishedDate: istIso(bid.startsAt),
     productCategory: bid.category,
     tenderCategory: bidKindLabel(bid),
-    detailText: detailTextFor(bid, facts, content ? readableBidText(content.text) : `The bid PDF could not be read: ${readError}`),
-    documentLinks: [...new Map(links.map((link) => [link.url, link])).values()],
+    detailText: detailTextFor(bid, facts, leftOut.length > 0
+      ? `Not saved by TenderAssist; download from GeM if needed: ${leftOut.map((link) => link.fileName).join(', ')}.\n\n${body}`
+      : body),
+    documentLinks: kept,
     valueInRupees: rupees(facts?.estimatedValue ?? null),
     closingDate: closingFromPdf(facts?.bidEndsAt ?? null),
   });
@@ -406,7 +414,7 @@ export async function runGemDate(
   if (failed.length === bidTypes.length) {
     jobMachine.transition(jobId, 'FAILED_RETRYABLE', 'GeM bid list could not be read');
     phase = 'SEARCH';
-    const final = snapshot('ABORTED', 'GeM’s bid list could not be read. Check the internet connection and run this date again.');
+    const final = snapshot('ABORTED', 'GeM’s bid list could not be read. GeM’s website has been refusing TenderAssist’s own searches since early December: download the bid PDFs from GeM in your browser and use “Add GeM bid PDFs” on Today instead.');
     onUpdate(final);
     return final;
   }

@@ -2,7 +2,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import { basename, join, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createReadStream, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir, arch, release } from 'node:os';
 import { createDatabase, withTransaction } from '../persistence/db.js';
@@ -56,6 +56,7 @@ import { bidDocumentUrl, portalStyleDate, type GemBid } from '../gem/gemBid.js';
 import { findBidsWithWords } from '../gem/gemWordSearch.js';
 import { reviewForLifecycle } from '../review/reviewAlignment.js';
 import { bidFromTender, correctedReverseAuction, GEM_RETRY_DELAYS_MS, readGemBidDetails, runGemDate } from '../gem/gemRunner.js';
+import { localCopyName, runGemImport, type GemImportFile } from '../gem/gemBidImport.js';
 import { attemptLogout } from '../browser/logoutController.js';
 import { reactToAuthSessionLoss } from '../browser/authJobCoordinator.js';
 import type { Page } from 'playwright-core';
@@ -283,6 +284,8 @@ let activeRunContext: RunContext | undefined;
 let activeQuestion: RunQuestion | undefined;
 let pendingAnswer: ((answer: RunQuestionAnswer) => void) | undefined;
 const dscDownloadDirectory = join(getAppDataDir(dataPathEnv, build.folderName), 'dsc-downloads');
+// Copies of GeM bid PDFs the operator added by hand (src/gem/gemBidImport.ts).
+const gemCopyDirectory = join(getAppDataDir(dataPathEnv, build.folderName), 'gem-bid-pdfs');
 // The licence key: enforced in installed builds (and in development with
 // TENDERASSIST_LICENCE=on). See src/licence/ and docs/licence-setup.md.
 const licenceStore = new LicenceStore(join(getAppDataDir(dataPathEnv, build.folderName), 'licence.json'));
@@ -335,9 +338,36 @@ function gemClientFor(signal: AbortSignal): GemClient {
   return new GemClient({ signal, pause: gemPause(signal) });
 }
 
-/** GeM files are public: saved straight from GeM, retried while GeM is busy. */
+/** Where a kept copy of a GeM bid document lives, or null for a link that is never kept. */
+function gemCopyPath(url: string): string | null {
+  const name = localCopyName(url);
+  return name ? join(gemCopyDirectory, name) : null;
+}
+
+function readGemCopy(url: string): Uint8Array | null {
+  const path = gemCopyPath(url);
+  try { return path && existsSync(path) ? readFileSync(path) : null; } catch { return null; }
+}
+
+function saveGemCopy(url: string, data: Uint8Array): void {
+  const path = gemCopyPath(url);
+  if (!path) return;
+  mkdirSync(gemCopyDirectory, { recursive: true });
+  writeFileSync(path, data);
+}
+
+/**
+ * GeM files: a bid PDF the operator added is saved from its kept copy;
+ * anything else straight from GeM, retried while GeM is busy.
+ */
 function gemDownloader(client: GemClient, signal: AbortSignal): DocumentDownloader {
-  return { get: (url) => retryTransient(() => client.fetchFile(url), { delaysMs: GEM_RETRY_DELAYS_MS, signal }) };
+  return {
+    get: (url) => {
+      const copy = readGemCopy(url);
+      if (copy) return Promise.resolve({ finalUrl: url, contentType: 'application/pdf', body: Buffer.from(copy) });
+      return retryTransient(() => client.fetchFile(url), { delaysMs: GEM_RETRY_DELAYS_MS, signal });
+    },
+  };
 }
 
 function preflightFor(portal: PortalDefinition, settings: PublishingSettings) {
@@ -3893,6 +3923,85 @@ async function startGemDocumentRun(portal: PortalDefinition): Promise<{ jobId: s
   return { jobId: job.id, count: targets.length };
 }
 
+/** The most bid PDFs added in one go, and the largest one accepted. */
+const MAX_GEM_PDFS = 200;
+const MAX_GEM_PDF_BYTES = 50 * 1024 * 1024;
+
+/**
+ * GeM bids from bid PDFs the operator downloaded from GeM in their own
+ * browser (GeM refuses TenderAssist's own requests since early Dec 2026).
+ * Judged by the usual rules, then the kept ones' files, sheet and Drive copy
+ * are made as after a search. Null when no file was chosen.
+ */
+ipcMain.handle('add-gem-bid-pdfs', async (_event, portalId: unknown): Promise<{ jobId: string; count: number } | null> => {
+  const portal = getPortalDefinition(typeof portalId === 'string' ? portalId : 'gem');
+  if (!isGemPortal(portal)) throw new Error('Bid PDFs can be added for GeM only.');
+  requireDriveFolder(portal);
+  if (activeJobId) throw new Error('A job is already running. Wait for it to finish before adding bid PDFs.');
+  if (!runConfigurations.hasSavedDefaults()) throw new Error('Save your categories and intent words in Settings before adding bid PDFs.');
+  const options: Electron.OpenDialogOptions = {
+    title: 'Add GeM bid PDFs',
+    defaultPath: app.getPath('downloads'),
+    filters: [{ name: 'GeM bid documents', extensions: ['pdf'] }],
+    properties: ['openFile', 'multiSelections'],
+  };
+  const choice = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  if (choice.canceled || choice.filePaths.length === 0) return null;
+  if (choice.filePaths.length > MAX_GEM_PDFS) throw new Error(`Add at most ${MAX_GEM_PDFS} bid PDFs at a time.`);
+  const files: GemImportFile[] = [];
+  const tooLarge: string[] = [];
+  for (const path of choice.filePaths) {
+    const data = readFileSync(path);
+    if (data.length > MAX_GEM_PDF_BYTES) tooLarge.push(basename(path));
+    else files.push({ fileName: basename(path), data: new Uint8Array(data) });
+  }
+  if (files.length === 0) throw new Error(`These files are too large to be GeM bid documents: ${tooLarge.join(', ')}.`);
+
+  const { abortController, paceAction } = claimRun();
+  let ctx: RunContext;
+  try {
+    const outputSettings = publishingSettings.get(portal.id);
+    const defaults = runConfigurations.getDefaults();
+    const organisations = organisationsForPortal(defaults, portal);
+    const config: RunConfiguration = {
+      ...defaults, portalId: portal.id, searchDate: new Date().toLocaleDateString('en-CA'), dateMeaning: 'PUBLISHED',
+      productCategories: categoriesForPortal(defaults, portal), ...(organisations.length > 0 ? { organisations } : {}),
+    };
+    const gem = gemClientFor(abortController.signal);
+    ctx = { portal, config, outputSettings, abortController, paceAction, gem, downloader: gemDownloader(gem, abortController.signal) };
+    activeRunContext = ctx;
+    activeRunPortalId = portal.id;
+    activeSearchDate = config.searchDate;
+    await checkReadiness(portal, outputSettings);
+  } catch (error) {
+    releaseRun(abortController);
+    throw error;
+  }
+  const job = jobs.create();
+  jobs.markImport(job.id);
+  jobMachine.transition(job.id, 'AUTH_REQUIRED', 'GeM bids added from PDFs');
+  jobMachine.transition(job.id, 'AUTH_PENDING', 'no sign-in for PDFs');
+  jobMachine.transition(job.id, 'AUTHENTICATED', 'bid PDFs chosen by the operator');
+  runConfigurations.saveForJob(job.id, ctx.config);
+  activeJobId = job.id;
+  ctx.jobId = job.id;
+  const run = (async () => {
+    const decided = await runGemImport({
+      jobs, jobMachine, tenders, classifications, signal: abortController.signal,
+      saveCopy: saveGemCopy, readCopy: readGemCopy,
+      askOperator: (tender, reason, documentUrl) => askOperatorDuringRun(ctx, job.id, tender, reason, documentUrl),
+    }, job.id, ctx.config, files, emitJobUpdate);
+    syncOpportunities('classification', () => syncJobOpportunities(opportunitySync, job.id, portal.id, { screening: decided.outcome === 'SUCCESS' }));
+    if (decided.outcome !== 'SUCCESS') return;
+    const result = await collectDocuments(ctx, job.id, '', selectAutomatically(job.id));
+    if (result.outcome !== 'SUCCESS') return;
+    const note = tooLarge.length > 0 ? ` Too large to be bid documents, so left out: ${tooLarge.join(', ')}.` : '';
+    emitJobUpdate({ ...result, outcome: 'SUCCESS', phase: 'PUBLISHING', statusMessage: `${runFinishedMessage(countFound(job.id), 1)} ${decided.statusMessage ?? ''}${note}`.trim() });
+  })();
+  activeJobCompletion = finishRun(ctx, run, () => {});
+  return { jobId: job.id, count: files.length };
+});
+
 ipcMain.handle('start-document-run', async (_event, portalId: unknown) => {
   const requested = getPortalDefinition(typeof portalId === 'string' ? portalId : DEFAULT_PORTAL_ID);
   requireDriveFolder(requested);
@@ -3963,6 +4072,7 @@ ipcMain.handle('get-daily-report', (_event, portalId: unknown, from: unknown, to
   if (typeof from !== 'string' || typeof to !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error('Choose the days to report on.');
   const gem = isGemPortal(portal);
   const runs: ReportRun[] = jobs.listAll().flatMap((job) => {
+    // A day's report is about the searches of it; bids added from PDFs did not search the day.
     if (job.purpose && job.purpose !== 'SEARCH') return [];
     const config = runConfigurations.getForJob(job.id);
     if (!config || config.portalId !== portal.id || config.searchDate < from || config.searchDate > to) return [];
@@ -4321,6 +4431,13 @@ ipcMain.handle('answer-run-question', (_event, questionId: unknown, answer: unkn
 ipcMain.handle('open-question-document', async (_event, questionId: unknown): Promise<void> => {
   // Only the open question's own GeM document, never a URL the page chose.
   const url = activeQuestion?.id === questionId ? activeQuestion?.documentUrl : undefined;
+  // A bid added from a PDF opens from its kept copy.
+  const copy = url ? gemCopyPath(url) : null;
+  if (copy && existsSync(copy)) {
+    const error = await shell.openPath(copy);
+    if (error) throw new Error(`The bid PDF could not be opened: ${error}`);
+    return;
+  }
   if (!url || !/^https:\/\/bidplus\.gem\.gov\.in\/(?:showbidDocument|showradocumentPdf|showdirectradocumentPdf)\/\d+$/.test(url)) {
     throw new Error('That document can no longer be opened.');
   }

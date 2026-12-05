@@ -34,7 +34,8 @@ export interface JobRow {
   document_tender_ids_json?: string | null;
 }
 
-export type JobPurpose = 'SEARCH' | 'DOCUMENTS' | 'CHANGES';
+/** IMPORT: GeM bids added from PDFs; shown like a search, but it never counts as a day searched. */
+export type JobPurpose = 'SEARCH' | 'DOCUMENTS' | 'CHANGES' | 'IMPORT';
 
 const TERMINAL_STATES: JobState[] = ['COMPLETE', 'CANCELLED', 'FAILED_MANUAL'];
 
@@ -53,6 +54,11 @@ export class JobRepository {
   /** Marks a run as one that only collects documents for these tender rows. */
   markDocumentRun(id: string, tenderIds: string[]): void {
     this.db.prepare("UPDATE jobs SET purpose = 'DOCUMENTS', document_tender_ids_json = ? WHERE id = ?").run(JSON.stringify(tenderIds), id);
+  }
+
+  /** Marks a run as GeM bids added from PDFs, not a search of its day. */
+  markImport(id: string): void {
+    this.db.prepare("UPDATE jobs SET purpose = 'IMPORT' WHERE id = ?").run(id);
   }
 
   /** Marks a run as one that only checks these followed tenders for extensions and corrigenda. */

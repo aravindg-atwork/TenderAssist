@@ -1,6 +1,17 @@
 # TenderAssist backlog
 
-Last updated: 13 Nov 2026. Pick up from **Next up**.
+Last updated: 5 Dec 2026. Pick up from **Next up**.
+
+## On dev, 5 Dec 2026: GeM bids from PDFs while GeM refuses TenderAssist (unit-tested, not seen running; not released)
+
+- **Why:** clients said GeM searches found 0 bids for days (0.7.8). Checked 5 Dec from this PC: GeM's website drops any connection whose browser name contains "TenderAssist" (and plain Node's), while a normal Chrome name gets the page. So GeM is blocking tools that name themselves. Owner's choice for now: do not disguise TenderAssist; staff download bid PDFs from GeM in their own browser and add them.
+- **Today → GeM → "Add GeM bid PDFs"** (IPC `add-gem-bid-pdfs`; `src/gem/gemBidImport.ts`, tested): choose up to 200 PDFs. Each is read for its bid number, dates, buyer, item category, and GeM's id (from its attachment links), and judged by the **same rules** as a searched bid (category or organisation, excluded words, intent words; unsure ones asked). Being added by hand never keeps a bid. A file that is not a GeM bid document is named and left out. A reverse auction added together with its bid takes the bid's work and category.
+- Kept bids get the bid PDF saved from a copy kept in the app data folder (`gem-bid-pdfs`), the day sheet and Drive, as after a search. The buyer's attachments cannot be fetched (GeM refuses TenderAssist); the tender's text and the run's message name them, to download by hand if bidding.
+- An import is its own kind of run (`purpose = 'IMPORT'`): it never counts as a search of its day, so a later GeM search (if GeM lets TenderAssist back in) is not skipped. It is not in the daily report, and never replaces a day search's tenders on the sheet.
+- A failed GeM search now says GeM is refusing TenderAssist and points to "Add GeM bid PDFs".
+- Checked against 12 real bid and RA PDFs saved on this PC: number, dates, buyer, category and GeM id all read right; the ids match those earlier searches stored.
+- **Still open:** ask GeM for permission or an official data feed; GeM's emailed bid alerts; a paid tender data service. RAs added without their bid have no category, so they are judged on their title only.
+- **To check on the real app:** download 3–4 bid PDFs from bidplus.gem.gov.in (one in your categories, one not), Add them on Today → GeM: the first should be kept with its PDF in the day folder and on Drive; the second rejected with nothing saved.
 
 ## On dev, 13 Nov 2026: unwanted downloads from My Tenders, and stopped runs without a sheet (unit-tested, not seen running; not released)
 

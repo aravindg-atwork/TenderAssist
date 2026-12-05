@@ -385,6 +385,8 @@ export interface TenderAssistApi {
   getDocumentsWaiting(portalId: string): Promise<DocumentsWaiting>;
   /** Signs in and collects only the documents of approved tenders in My Tenders. */
   startDocumentRun(portalId: string): Promise<{ jobId: string; count: number }>;
+  /** GeM: choose bid PDFs downloaded from GeM; they are judged by the usual rules and saved like a search's. Null when none was chosen. */
+  addGemBidPdfs(portalId: string): Promise<{ jobId: string; count: number } | null>;
   /** Tenders followed for extensions and corrigenda: approved, decide later, waiting; open or just closed. */
   getFollowedTenders(portalId: string): Promise<{ followed: number }>;
   /** Sign in and reopen the followed tenders' pages to record extensions and corrigenda. */
