@@ -56,6 +56,14 @@ export function documentFileName(directory: string, suggested: string): string {
   return candidate;
 }
 
+/** What to tell the operator when the portal sent its page somewhere other than its tender pages. */
+export function portalUnavailableMessage(portalName: string, landedUrl: string, pageTitle: string): string {
+  if (/maintenance|announcement|unavailable/i.test(`${landedUrl} ${pageTitle}`)) {
+    return `The ${portalName} tender portal is down for maintenance right now (the portal's own notice says so). This is not a TenderAssist problem. Try the run again once the portal is back.`;
+  }
+  return `The ${portalName} tender portal did not open its tender pages (it showed ${landedUrl || 'a blank page'}). The portal may be down. Try the run again later.`;
+}
+
 // A see-through layer over the portal while a run drives it. The operator's
 // mouse lands on this layer instead of the page; TenderAssist's own clicks go
 // to the page directly (through the browser protocol), so they are unaffected.
@@ -222,6 +230,13 @@ export class EmbeddedPortalHost {
     });
 
     await view.webContents.loadURL(url);
+    // The portal itself can send every visitor elsewhere (TN Tenders, 30 Nov:
+    // /nicgep/app redirected to /Announcement.html, "Portal Under Maintenance").
+    // Say so plainly instead of failing later at sign-in.
+    const landedOn = view.webContents.getURL();
+    if (!isTrustedPortalUrl(landedOn, this.portal)) {
+      throw new Error(portalUnavailableMessage(this.portal.name, landedOn, view.webContents.getTitle()));
+    }
   }
 
   close(): void {

@@ -37,7 +37,14 @@ export class BrowserController {
       const match = contexts
         .flatMap((candidateContext) => candidateContext.pages().map((page) => ({ candidateContext, page })))
         .find(({ page }) => page.url().startsWith(this.options.targetUrlPrefix!));
-      if (!match) throw new Error('The embedded TN Tenders page could not be found. Close the job and try again.');
+      if (!match) {
+        // The portal page is usually still there but sent elsewhere, such as
+        // the portal's own maintenance notice.
+        const off = contexts.flatMap((c) => c.pages()).find((page) => /maintenance|announcement/i.test(page.url()));
+        throw new Error(off
+          ? 'The tender portal is down for maintenance right now (the portal\'s own notice says so). This is not a TenderAssist problem. Try the run again once the portal is back.'
+          : 'The tender portal page is not showing its tender pages. The portal may be down. Close the job and try again later.');
+      }
       context = match.candidateContext;
       this.page = match.page;
     } else {
