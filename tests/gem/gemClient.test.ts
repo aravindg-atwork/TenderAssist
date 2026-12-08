@@ -60,6 +60,41 @@ describe('GeM client', () => {
     expect(isTransientPortalError(error)).toBe(true);
   });
 
+  it('asks again when GeM drops the connection, under the same name', async () => {
+    let calls = 0;
+    const agents: string[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      calls += 1;
+      agents.push((init.headers as Record<string, string>)['User-Agent']);
+      if (calls === 1 || calls === 3) throw new TypeError('fetch failed');
+      if (url.endsWith('/all-bids')) return response(LIST_PAGE);
+      return response(JSON.stringify(LIST_DATA));
+    }) as unknown as typeof fetch;
+    const page = await new GemClient({ fetch: fakeFetch, dropRetryDelaysMs: [0, 0] }).listBids({ page: 1, bidType: 'service' });
+    expect(page.total).toBe(21);
+    expect(calls).toBe(4);
+    expect(new Set(agents).size).toBe(1);
+    expect(agents[0]).toContain('TenderAssist');
+  });
+
+  it('gives up after the set number of dropped connections, as a temporary failure', async () => {
+    let calls = 0;
+    const fakeFetch = (async () => { calls += 1; throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    const error = await new GemClient({ fetch: fakeFetch, dropRetryDelaysMs: [0, 0, 0] }).listBids({ page: 1, bidType: 'service' }).catch((caught: unknown) => caught);
+    expect(calls).toBe(4);
+    expect((error as Error).message).toMatch(/could not be reached/);
+    expect(isTransientPortalError(error)).toBe(true);
+  });
+
+  it('does not ask again once the run is cancelled', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const fakeFetch = (async () => { calls += 1; controller.abort(new Error('Cancelled.')); throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    const error = await new GemClient({ fetch: fakeFetch, signal: controller.signal, dropRetryDelaysMs: [0, 0, 0] }).listBids({ page: 1, bidType: 'service' }).catch((caught: unknown) => caught);
+    expect(calls).toBe(1);
+    expect(error).toBeInstanceOf(Error);
+  });
+
   it('downloads only files on GeM’s own hosts', async () => {
     expect(isGemFileUrl('https://bidplus.gem.gov.in/showbidDocument/1')).toBe(true);
     expect(isGemFileUrl('https://fulfilment.gem.gov.in/contract/slafds?fileDownloadPath=a.pdf')).toBe(true);

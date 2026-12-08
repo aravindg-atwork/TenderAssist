@@ -44,9 +44,34 @@ export interface GemClientOptions {
   /** Waits before each request, so GeM is not hit too quickly. */
   pause?: () => Promise<void>;
   timeoutMs?: number;
+  /**
+   * Pauses before asking again when GeM drops the connection; their count
+   * sets how many more tries are made. See DROP_RETRY_DELAYS_MS.
+   */
+  dropRetryDelaysMs?: readonly number[];
 }
 
+/**
+ * GeM's server drops connections at random (checked 8 Dec 2026: about one
+ * request in three, whatever the client calls itself; curl, a made-up name
+ * and TenderAssist alike). A day search needs dozens of requests, so without
+ * asking again it almost never finished and clients saw 0 bids. The same
+ * request is asked again, under the same name, after a short pause. Drops
+ * come in short bursts (4 in a row seen, 3 s apart), so the pauses add up
+ * to about 35 s before the run's own retries take over.
+ */
+export const DROP_RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000, 6_000, 10_000, 15_000];
+
 export class GemRequestError extends Error {}
+
+function pauseUnlessCancelled(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
 
 /** GeM answers 5xx when busy or when asked too quickly; the run waits and tries again. */
 function httpError(message: string, status: number): GemRequestError {
@@ -209,23 +234,32 @@ export class GemClient {
 
   private async request(url: string, init: { method: string; headers?: Record<string, string>; body?: string }): Promise<Response> {
     await this.options.pause?.();
-    if (this.options.signal?.aborted) throw this.options.signal.reason ?? new Error('Cancelled.');
-    const timeout = AbortSignal.timeout(this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    const signal = this.options.signal ? AbortSignal.any([this.options.signal, timeout]) : timeout;
-    const headers: Record<string, string> = { 'User-Agent': USER_AGENT, Accept: '*/*', ...init.headers };
-    if (this.cookies.size > 0 && new URL(url).hostname.endsWith('gem.gov.in')) {
-      headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ');
-    }
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, { method: init.method, headers, body: init.body, signal, redirect: 'follow' });
-    } catch (error) {
-      if (this.options.signal?.aborted) throw error;
-      const reason = timeout.aborted ? 'did not answer in time' : 'could not be reached';
-      // Both are usually temporary, so the run's retries treat them like a timeout.
-      const failure = new GemRequestError(`GeM ${reason}${error instanceof Error && !timeout.aborted ? ` (${error.message})` : ''}.`);
-      failure.name = 'TimeoutError';
-      throw failure;
+    const dropDelays = this.options.dropRetryDelaysMs ?? DROP_RETRY_DELAYS_MS;
+    let response: Response | undefined;
+    for (let attempt = 0; !response; attempt += 1) {
+      if (this.options.signal?.aborted) throw this.options.signal.reason ?? new Error('Cancelled.');
+      const timeout = AbortSignal.timeout(this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+      const signal = this.options.signal ? AbortSignal.any([this.options.signal, timeout]) : timeout;
+      const headers: Record<string, string> = { 'User-Agent': USER_AGENT, Accept: '*/*', ...init.headers };
+      if (this.cookies.size > 0 && new URL(url).hostname.endsWith('gem.gov.in')) {
+        headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ');
+      }
+      try {
+        response = await this.fetchImpl(url, { method: init.method, headers, body: init.body, signal, redirect: 'follow' });
+      } catch (error) {
+        if (this.options.signal?.aborted) throw error;
+        // A dropped connection (not a slow answer) is asked again at once,
+        // after a short pause; a slow answer already waited long enough.
+        if (!timeout.aborted && attempt < dropDelays.length) {
+          await pauseUnlessCancelled(dropDelays[attempt], this.options.signal);
+          continue;
+        }
+        const reason = timeout.aborted ? 'did not answer in time' : 'could not be reached';
+        // Both are usually temporary, so the run's retries treat them like a timeout.
+        const failure = new GemRequestError(`GeM ${reason}${error instanceof Error && !timeout.aborted ? ` (${error.message})` : ''}.`);
+        failure.name = 'TimeoutError';
+        throw failure;
+      }
     }
     for (const cookie of response.headers.getSetCookie?.() ?? []) {
       const pair = /^([^=;\s]+)=([^;]*)/.exec(cookie);
