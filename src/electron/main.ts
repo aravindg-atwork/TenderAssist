@@ -42,6 +42,7 @@ import { AuthStateMachine } from '../state/authStateMachine.js';
 import { getDatabasePath, getAppDataDir } from '../config/paths.js';
 import { buildIdentity } from '../config/buildChannel.js';
 import { waitForCdpReady } from '../browser/chromeLauncher.js';
+import { GemBrowserWindow } from './gemBrowserWindow.js';
 import { runAuthJob } from '../orchestration/authJobRunner.js';
 import { runSearchPhase } from '../orchestration/searchPhaseRunner.js';
 import { suggestWords, workDescriptionFrom, type DecidedTenderText, type WordSuggestions } from '../review/wordSuggestions.js';
@@ -336,8 +337,17 @@ function gemPause(signal: AbortSignal): () => Promise<void> {
   });
 }
 
+/** The GeM window, when Settings > Speed > GeM searches is "Through a GeM window". */
+let gemWindow: GemBrowserWindow | undefined;
+
 function gemClientFor(signal: AbortSignal): GemClient {
-  return new GemClient({ signal, pause: gemPause(signal) });
+  if (automationSettings.get().gemSearch !== 'BROWSER') {
+    gemWindow?.close();
+    gemWindow = undefined;
+    return new GemClient({ signal, pause: gemPause(signal) });
+  }
+  gemWindow ??= new GemBrowserWindow();
+  return new GemClient({ signal, pause: gemPause(signal), fetch: gemWindow.fetch });
 }
 
 /** Where a kept copy of a GeM bid document lives, or null for a link that is never kept. */

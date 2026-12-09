@@ -569,6 +569,7 @@ export function SettingsPage({ settings, onSaved, selectedPortalId, onPortalChan
                     : mode === 'HUMAN' ? DEFAULT_AUTOMATION_PACING
                       : { mode, minDelayMs: pacing?.minDelayMs || 2_000, maxDelayMs: pacing?.maxDelayMs || 5_000 }),
                   typing: pacing?.typing ?? 'HUMAN',
+                  gemSearch: pacing?.gemSearch ?? 'DIRECT',
                 })} />
                 <span className="choice__label">{label}</span>
                 <span className="choice__hint">{hint}</span>
@@ -593,6 +594,21 @@ export function SettingsPage({ settings, onSaved, selectedPortalId, onPortalChan
               <label key={typing} className={(pacing?.typing ?? 'HUMAN') === typing ? 'choice is-chosen' : 'choice'}>
                 <input type="radio" name="typing" checked={(pacing?.typing ?? 'HUMAN') === typing} disabled={!pacing}
                   onChange={() => pacing && setPacing({ ...pacing, typing })} />
+                <span className="choice__label">{label}</span>
+                <span className="choice__hint">{hint}</span>
+              </label>
+            ))}
+          </div>
+          <h3 className="block__sub">GeM searches</h3>
+          <p className="block__lede">How TenderAssist asks GeM for bids during a run. GeM's own terms apply either way, and GeM may still refuse or block searches.</p>
+          <div className="choices" role="radiogroup" aria-label="GeM searches">
+            {([
+              ['DIRECT', 'Directly', 'TenderAssist asks GeM itself, in the background. Recommended.'],
+              ['BROWSER', 'Through a GeM window', 'TenderAssist opens a window on GeM’s bid list and asks from inside it. Leave the window open while the run reads GeM.'],
+            ] as const).map(([gemSearch, label, hint]) => (
+              <label key={gemSearch} className={(pacing?.gemSearch ?? 'DIRECT') === gemSearch ? 'choice is-chosen' : 'choice'}>
+                <input type="radio" name="gem-search" checked={(pacing?.gemSearch ?? 'DIRECT') === gemSearch} disabled={!pacing}
+                  onChange={() => pacing && setPacing({ ...pacing, gemSearch })} />
                 <span className="choice__label">{label}</span>
                 <span className="choice__hint">{hint}</span>
               </label>

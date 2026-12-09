@@ -7,11 +7,18 @@ export type AutomationPacingMode = 'HUMAN' | 'FAST' | 'CUSTOM';
 /** How the login is typed: one key at a time like a person, or all at once. Separate from the pause between clicks. */
 export type TypingStyle = 'HUMAN' | 'INSTANT';
 
+/**
+ * How GeM is searched: over plain HTTPS (DIRECT), or from inside a visible
+ * GeM window the app opens (BROWSER). Both are openly TenderAssist.
+ */
+export type GemSearchRoute = 'DIRECT' | 'BROWSER';
+
 export interface AutomationPacingSettings {
   mode: AutomationPacingMode;
   minDelayMs: number;
   maxDelayMs: number;
   typing?: TypingStyle;
+  gemSearch?: GemSearchRoute;
 }
 
 export const DEFAULT_AUTOMATION_PACING: AutomationPacingSettings = {
@@ -19,13 +26,15 @@ export const DEFAULT_AUTOMATION_PACING: AutomationPacingSettings = {
   minDelayMs: 2_000,
   maxDelayMs: 5_000,
   typing: 'HUMAN',
+  gemSearch: 'DIRECT',
 };
 
 interface SettingsRow { value_json: string }
 
 function normalize(input: AutomationPacingSettings): AutomationPacingSettings {
   const typing: TypingStyle = input.typing === 'INSTANT' ? 'INSTANT' : 'HUMAN';
-  if (input.mode === 'FAST') return { mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, typing };
+  const gemSearch: GemSearchRoute = input.gemSearch === 'BROWSER' ? 'BROWSER' : 'DIRECT';
+  if (input.mode === 'FAST') return { mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, typing, gemSearch };
   const minDelayMs = Math.round(Number(input.minDelayMs));
   const maxDelayMs = Math.round(Number(input.maxDelayMs));
   if (!Number.isFinite(minDelayMs) || !Number.isFinite(maxDelayMs)) {
@@ -34,7 +43,7 @@ function normalize(input: AutomationPacingSettings): AutomationPacingSettings {
   if (minDelayMs < 0 || maxDelayMs > 60_000 || minDelayMs > maxDelayMs) {
     throw new Error('Action delay must be between 0 and 60 seconds, with minimum no greater than maximum.');
   }
-  return { mode: input.mode === 'CUSTOM' ? 'CUSTOM' : 'HUMAN', minDelayMs, maxDelayMs, typing };
+  return { mode: input.mode === 'CUSTOM' ? 'CUSTOM' : 'HUMAN', minDelayMs, maxDelayMs, typing, gemSearch };
 }
 
 export class AutomationSettingsRepository {

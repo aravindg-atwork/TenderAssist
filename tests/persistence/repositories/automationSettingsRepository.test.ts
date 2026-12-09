@@ -27,20 +27,30 @@ describe('AutomationSettingsRepository', () => {
       minDelayMs: 0,
       maxDelayMs: 0,
       typing: 'HUMAN',
+      gemSearch: 'DIRECT',
     });
-    expect(repo.get()).toEqual({ mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, typing: 'HUMAN' });
+    expect(repo.get()).toEqual({ mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, typing: 'HUMAN', gemSearch: 'DIRECT' });
   });
 
   it('persists a valid custom delay range', () => {
     repo.save({ mode: 'CUSTOM', minDelayMs: 1_500, maxDelayMs: 4_500 });
-    expect(repo.get()).toEqual({ mode: 'CUSTOM', minDelayMs: 1_500, maxDelayMs: 4_500, typing: 'HUMAN' });
+    expect(repo.get()).toEqual({ mode: 'CUSTOM', minDelayMs: 1_500, maxDelayMs: 4_500, typing: 'HUMAN', gemSearch: 'DIRECT' });
   });
 
   it('keeps the typing choice apart from the click speed', () => {
     repo.save({ mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, typing: 'INSTANT' });
-    expect(repo.get()).toEqual({ mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, typing: 'INSTANT' });
+    expect(repo.get()).toEqual({ mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, typing: 'INSTANT', gemSearch: 'DIRECT' });
     repo.save({ mode: 'HUMAN', minDelayMs: 2_000, maxDelayMs: 5_000 });
     expect(repo.get().typing).toBe('HUMAN');
+  });
+
+  it('keeps the GeM window choice, and reads anything else as searching GeM directly', () => {
+    repo.save({ mode: 'HUMAN', minDelayMs: 2_000, maxDelayMs: 5_000, gemSearch: 'BROWSER' });
+    expect(repo.get().gemSearch).toBe('BROWSER');
+    repo.save({ mode: 'FAST', minDelayMs: 0, maxDelayMs: 0, gemSearch: 'BROWSER' });
+    expect(repo.get().gemSearch).toBe('BROWSER');
+    repo.save({ mode: 'HUMAN', minDelayMs: 2_000, maxDelayMs: 5_000, gemSearch: 'CHROME' as never });
+    expect(repo.get().gemSearch).toBe('DIRECT');
   });
 
   it('rejects inverted or excessive delay ranges', () => {
