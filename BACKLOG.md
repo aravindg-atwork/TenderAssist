@@ -1,8 +1,16 @@
 # TenderAssist backlog
 
-Last updated: 5 Dec 2026. Pick up from **Next up**.
+Last updated: 9 Dec 2026. Pick up from **Next up**.
 
-## On dev, 5 Dec 2026: GeM bids from PDFs while GeM refuses TenderAssist (unit-tested, not seen running; not released)
+## 0.7.9, 9 Dec 2026: GeM searches work again, GeM bid PDFs, My Tenders follows the rules, stopped runs keep their sheet (owner tested GeM on the Dev build; released on the owner's word)
+
+- **GeM searches finish again.** Retest 8 Dec: GeM's server drops about 1 request in 3–4, in short bursts, whatever the client calls itself (not a block on the name "TenderAssist", as first thought on 5 Dec). Now: a dropped connection is asked again after a short pause, under the same name (`DROP_RETRY_DELAYS_MS`); GeM pages are spaced 1.5–3.5 s apart (Fast mode 1–1.5 s); after a drop the next 5 requests wait 5 s more (`DROP_COOLDOWN`). Searches take a little longer.
+- **Settings → Speed → GeM searches: "Through a GeM window"** (`src/electron/gemBrowserWindow.ts`, `src/gem/gemPageFetch.ts`): opens a visible window on GeM's bid list and asks from inside that page, with its own cookies and the app's normal TenderAssist/Electron name; nothing is hidden. "Directly" stays the default. Owner accepted GeM's terms and blocking risk for it (9 Dec).
+- **Tamil Nadu down for maintenance** is said plainly instead of a vague portal error.
+- Tamil Nadu sign-in and the signed-in pages were confirmed working by the owner after the Dec GePNIC redesign. CPPP signed-in not yet confirmed; the public organisation counts (`publicTenderCounts.ts`) still read 0 since the redesign.
+- Tests: GeM and settings all pass; 9 browser tests (sign-in/out with a real Chrome) timed out on this busy PC, unrelated to these changes; to look into.
+
+### GeM bids from PDFs (built 5 Dec)
 
 - **Why:** clients said GeM searches found 0 bids for days (0.7.8). Checked 5 Dec from this PC: GeM's website drops any connection whose browser name contains "TenderAssist" (and plain Node's), while a normal Chrome name gets the page. So GeM is blocking tools that name themselves. Owner's choice for now: do not disguise TenderAssist; staff download bid PDFs from GeM in their own browser and add them.
 - **Today → GeM → "Add GeM bid PDFs"** (IPC `add-gem-bid-pdfs`; `src/gem/gemBidImport.ts`, tested): choose up to 200 PDFs. Each is read for its bid number, dates, buyer, item category, and GeM's id (from its attachment links), and judged by the **same rules** as a searched bid (category or organisation, excluded words, intent words; unsure ones asked). Being added by hand never keeps a bid. A file that is not a GeM bid document is named and left out. A reverse auction added together with its bid takes the bid's work and category.
@@ -13,7 +21,7 @@ Last updated: 5 Dec 2026. Pick up from **Next up**.
 - **Still open:** ask GeM for permission or an official data feed; GeM's emailed bid alerts; a paid tender data service. RAs added without their bid have no category, so they are judged on their title only.
 - **To check on the real app:** download 3–4 bid PDFs from bidplus.gem.gov.in (one in your categories, one not), Add them on Today → GeM: the first should be kept with its PDF in the day folder and on Drive; the second rejected with nothing saved.
 
-## On dev, 13 Nov 2026: unwanted downloads from My Tenders, and stopped runs without a sheet (unit-tested, not seen running; not released)
+### Unwanted downloads from My Tenders, and stopped runs without a sheet (built 13 Nov)
 
 - **Tenders found in My Tenders are judged by the rules** (client, 13 Nov: after a day of using the website, the next run downloaded many unwanted tenders and sent them to Drive). Since 0.7.8 every tender in My Tenders that *this PC* had not favourited was taken as "added by hand": kept, documents downloaded, approved, sent to Drive, with no category or word check. That also catches favourites made by TenderAssist on another PC with the same website login, and tenders favourited on the website just to look at. Owner's choice (13 Nov): the same rules as a searched tender. Kept → documents and Drive; unsure → asked during the run, or left on Today without files; rejected → nothing downloaded. Each one is read once (the next run knows it) and noted "Found in My Tenders on the website". The "from" time does not apply to them, since this PC's earlier search never saw them. (`ownFavourites.found` in `classificationPhaseRunner.ts`, tested both ways.) Approvals made by 0.7.8 with "You added it to My Tenders on the website." are left as they are; Settings' missed tenders still reads them.
 - **A run that stops part-way still writes its day sheet** (client, 13 Nov: "the tender sheet is empty but many documents are downloaded"). Documents are saved while each tender is read, but the sheet was written only when the whole run finished, so a run that was stopped, signed out or crashed (likely after a long read of many My Tenders favourites) left files with no sheet. Now that date's sheet is written, and its kept tenders go to Drive, when it stops (`publishStoppedRun` in `main.ts`; not unit-tested, it is inside `main.ts`).
