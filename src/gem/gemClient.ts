@@ -49,6 +49,11 @@ export interface GemClientOptions {
    * sets how many more tries are made. See DROP_RETRY_DELAYS_MS.
    */
   dropRetryDelaysMs?: readonly number[];
+  /**
+   * After GeM drops a connection, the next few requests wait this much
+   * longer first, so a burst of drops is not asked into. See DROP_COOLDOWN.
+   */
+  dropCooldown?: { pauseMs: number; requests: number };
 }
 
 /**
@@ -61,6 +66,12 @@ export interface GemClientOptions {
  * to about 35 s before the run's own retries take over.
  */
 export const DROP_RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000, 6_000, 10_000, 15_000];
+
+/**
+ * Drops come in short bursts, so after one the next 5 requests each wait
+ * 5 s more (on top of the usual pause) to let the burst pass.
+ */
+export const DROP_COOLDOWN = { pauseMs: 5_000, requests: 5 } as const;
 
 export class GemRequestError extends Error {}
 
@@ -232,8 +243,16 @@ export class GemClient {
     if (!response.ok || !this.token) throw httpError(`GeM's bid list page did not open (HTTP ${response.status}).`, response.status);
   }
 
+  /** Requests still to slow down after the last dropped connection. */
+  private cooldownLeft = 0;
+
   private async request(url: string, init: { method: string; headers?: Record<string, string>; body?: string }): Promise<Response> {
     await this.options.pause?.();
+    const cooldown = this.options.dropCooldown ?? DROP_COOLDOWN;
+    if (this.cooldownLeft > 0) {
+      this.cooldownLeft -= 1;
+      await pauseUnlessCancelled(cooldown.pauseMs, this.options.signal);
+    }
     const dropDelays = this.options.dropRetryDelaysMs ?? DROP_RETRY_DELAYS_MS;
     let response: Response | undefined;
     for (let attempt = 0; !response; attempt += 1) {
@@ -248,6 +267,7 @@ export class GemClient {
         response = await this.fetchImpl(url, { method: init.method, headers, body: init.body, signal, redirect: 'follow' });
       } catch (error) {
         if (this.options.signal?.aborted) throw error;
+        if (!timeout.aborted) this.cooldownLeft = cooldown.requests;
         // A dropped connection (not a slow answer) is asked again at once,
         // after a short pause; a slow answer already waited long enough.
         if (!timeout.aborted && attempt < dropDelays.length) {

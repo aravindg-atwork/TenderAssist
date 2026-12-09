@@ -321,14 +321,16 @@ const dscArtifacts = new Map<string, DscJnlpArtifact>();
 const MAX_ACQUISITION_SIGN_INS = 3;
 
 /**
- * A gentle pace for GeM's public pages: a short random pause before each
- * request. GeM answers "server error" when asked too quickly.
+ * A gentle pace for GeM's public pages: a random pause before each request.
+ * GeM answers "server error" when asked too quickly, and drops connections
+ * in bursts (8 Dec 2026), so pages are spaced 1.5–3.5 s apart (1–1.5 s in
+ * Fast mode). After a drop GemClient waits longer still (DROP_COOLDOWN).
  */
 function gemPause(signal: AbortSignal): () => Promise<void> {
   const fast = automationSettings.get().mode === 'FAST';
   return () => new Promise((resolvePause) => {
     if (signal.aborted) return resolvePause();
-    const timer = setTimeout(done, fast ? 200 : 600 + Math.random() * 800);
+    const timer = setTimeout(done, fast ? 1_000 + Math.random() * 500 : 1_500 + Math.random() * 2_000);
     function done() { clearTimeout(timer); signal.removeEventListener('abort', done); resolvePause(); }
     signal.addEventListener('abort', done, { once: true });
   });
@@ -1154,7 +1156,7 @@ ipcMain.handle('get-gem-category-counts', async (_event, portalId: unknown, name
       const cached = gemOpenCounts.get(code);
       if (cached && Date.now() - cached.at < GEM_OPEN_COUNT_MAX_AGE_MS) { result[name] = cached.count; continue; }
       try {
-        gemCountClient ??= new GemClient({ timeoutMs: 30_000, pause: () => new Promise((resolve) => setTimeout(resolve, 400)) });
+        gemCountClient ??= new GemClient({ timeoutMs: 30_000, pause: () => new Promise((resolve) => setTimeout(resolve, 1_000 + Math.random() * 500)) });
         const count = await retryTransient(() => gemCountClient!.openBidCount(code), { delaysMs: [2_000, 5_000] });
         gemOpenCounts.set(code, { count, at: Date.now() });
         result[name] = count;
@@ -1179,7 +1181,7 @@ ipcMain.handle('preview-gem-search-word', async (_event, word: unknown): Promise
   if (typeof word !== 'string' || !/[\p{L}\p{N}]{2}/u.test(word)) throw new Error('Type a word or phrase of two letters or more.');
   const phrase = word.trim().replace(/\s+/g, ' ');
   const portal = getPortalDefinition('gem');
-  gemCountClient ??= new GemClient({ timeoutMs: 30_000, pause: () => new Promise((resolve) => setTimeout(resolve, 400)) });
+  gemCountClient ??= new GemClient({ timeoutMs: 30_000, pause: () => new Promise((resolve) => setTimeout(resolve, 1_000 + Math.random() * 500)) });
   const client = gemCountClient;
   const result = await (gemCountQueue = gemCountQueue.catch(() => undefined).then(() => findBidsWithWords([phrase], ['service', 'product'],
     ({ keyword, bidType, page }) => retryTransient(() => client.listBids({ page, bidType, keyword }), { delaysMs: [2_000, 5_000] }),

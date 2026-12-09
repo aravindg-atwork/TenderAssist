@@ -70,7 +70,7 @@ describe('GeM client', () => {
       if (url.endsWith('/all-bids')) return response(LIST_PAGE);
       return response(JSON.stringify(LIST_DATA));
     }) as unknown as typeof fetch;
-    const page = await new GemClient({ fetch: fakeFetch, dropRetryDelaysMs: [0, 0] }).listBids({ page: 1, bidType: 'service' });
+    const page = await new GemClient({ fetch: fakeFetch, dropRetryDelaysMs: [0, 0], dropCooldown: { pauseMs: 0, requests: 5 } }).listBids({ page: 1, bidType: 'service' });
     expect(page.total).toBe(21);
     expect(calls).toBe(4);
     expect(new Set(agents).size).toBe(1);
@@ -84,6 +84,22 @@ describe('GeM client', () => {
     expect(calls).toBe(4);
     expect((error as Error).message).toMatch(/could not be reached/);
     expect(isTransientPortalError(error)).toBe(true);
+  });
+
+  it('slows the next few requests after a dropped connection, then goes back to the usual pace', async () => {
+    let calls = 0;
+    const fakeFetch = (async (url: string) => {
+      calls += 1;
+      if (calls === 2) throw new TypeError('fetch failed');
+      if (url.endsWith('/all-bids')) return response(LIST_PAGE);
+      return response(JSON.stringify(LIST_DATA));
+    }) as unknown as typeof fetch;
+    const client = new GemClient({ fetch: fakeFetch, dropRetryDelaysMs: [0], dropCooldown: { pauseMs: 40, requests: 2 } });
+    const timed = async () => { const start = Date.now(); await client.listBids({ page: 1, bidType: 'service' }); return Date.now() - start; };
+    expect(await timed()).toBeLessThan(35); // open + dropped list request asked again: no cool-down yet
+    expect(await timed()).toBeGreaterThanOrEqual(35);
+    expect(await timed()).toBeGreaterThanOrEqual(35);
+    expect(await timed()).toBeLessThan(35);
   });
 
   it('does not ask again once the run is cancelled', async () => {
