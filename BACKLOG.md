@@ -1,6 +1,13 @@
 # TenderAssist backlog
 
-Last updated: 9 Dec 2026. Pick up from **Next up**.
+Last updated: 10 Dec 2026. Pick up from **Next up**.
+
+## 0.7.10, 10 Dec 2026: "Choose a folder in Drive" guaranteed in every build (released on the owner's word)
+
+- **The Dev build had no "Choose a folder in Drive" button** (owner, 10 Dec, comparing prod and Dev). The button shows only when `google-oauth-client.json` has `picker_api_key`. The GitHub secret had it (prod builds showed the button); this server's own copy was from 12 Oct, before the Picker key was added on 16 Oct, so every Dev build made here hid it. The key was added to the local file and a new Dev installer built (key checked inside it).
+- **A build without the Picker key now stops** (`build/check-release.cjs`), locally and in CI, so neither build can lose the button again. This release's CI run also checks that the GitHub secret still holds the key.
+- No change to what the app does compared with 0.7.9.
+- Checked 10 Dec: the shared website categories are live on the key server (about 6,340 Tamil Nadu and GeM categories; about 1,690 New / Gone / Back changes since 20 Oct). Only prod builds report lists; Dev only reads them.
 
 ## 0.7.9, 9 Dec 2026: GeM searches work again, GeM bid PDFs, My Tenders follows the rules, stopped runs keep their sheet (owner tested GeM on the Dev build; released on the owner's word)
 

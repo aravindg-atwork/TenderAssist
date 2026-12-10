@@ -27,4 +27,13 @@ if (!existsSync(join(root, 'google-oauth-client.json'))) {
     process.exit(1);
   }
   console.warn('Warning: google-oauth-client.json is missing, so this build has no Google sign-in (keys cannot be activated).');
+} else {
+  // Without picker_api_key the app hides "Choose a folder in Drive" (Settings → Folders):
+  // operators could then only type a name. The Dev build once went out like this.
+  let client = {};
+  try { const parsed = JSON.parse(readFileSync(join(root, 'google-oauth-client.json'), 'utf8')); client = parsed.installed ?? parsed.web ?? parsed; } catch { /* reported below */ }
+  if (typeof client.picker_api_key !== 'string' || !client.picker_api_key.trim()) {
+    console.error('google-oauth-client.json has no "picker_api_key", so this build would hide "Choose a folder in Drive". Add the key (docs/google-drive-setup.md step 5a).');
+    process.exit(1);
+  }
 }
